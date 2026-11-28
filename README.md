@@ -19,6 +19,8 @@ Terraform or OpenTofu:
   network for children with its own DNS servers.
 - **Static routes** (`dreamrouter_static_route`, data source `dreamrouter_static_routes`):
   e.g. to a network behind another router on your LAN.
+- **Dynamic DNS** (`dreamrouter_dynamic_dns`, data source `dreamrouter_dynamic_dns_entries`):
+  keep a name such as `home.duckdns.org` pointed at your internet address.
 - **Internet connections** (`dreamrouter_wan`): PPPoE login, VLAN, DHCP or static, DNS, and the
   port each connection uses, with automatic rollback; data sources `dreamrouter_wans` and
   `dreamrouter_ports`.
@@ -473,6 +475,42 @@ resource "dreamrouter_wan" "failover" {
 - Data sources: `dreamrouter_wans` (each connection's port, type, login, VLAN, up/down, IP and
   role) and `dreamrouter_ports` (each port's interface, media, link, speed and role).
   `dreamrouter_status` also has `wans`, every connection's live state.
+
+## Resource: `dreamrouter_dynamic_dns`
+
+A dynamic DNS entry: the router keeps `host_name` at a dynamic DNS service pointed at an
+internet connection's address (**Settings → Internet → a WAN → Dynamic DNS**).
+
+```hcl
+resource "dreamrouter_dynamic_dns" "home" {
+  service   = "duckdns"
+  host_name = "home.duckdns.org"   # the full name
+  secret    = var.duckdns_token    # no login for DuckDNS
+  # interface = "wan"              # or "wan2", …
+}
+
+resource "dreamrouter_dynamic_dns" "cloudflare" {
+  service   = "cloudflare"
+  host_name = "home.example.com"
+  login     = "example.com"        # the zone
+  secret    = var.cloudflare_token # an API token
+}
+
+data "dreamrouter_dynamic_dns_entries" "all" {}   # every entry, without secrets
+```
+
+- **DuckDNS has no username:** the router sends the *login* field as the token and ignores
+  the password, so an entry made in the web UI with the token as the password never
+  updates. The provider puts `secret` where the service reads it, refuses a `login` for
+  DuckDNS, and sets such an entry back if it is changed in the web UI.
+- The provider also checks what the web UI doesn't: DuckDNS host names must be the full
+  name (with only `home` the router can't look up the current address and updates on every
+  run), DuckDNS secrets must look like a DuckDNS token, and a second entry for the same
+  name and connection (e.g. a new token added instead of changed) is refused.
+- Changing `service` replaces the entry; anything else changes it in place. A deleted
+  entry is created again. Import by host name, `INTERFACE/HOST-NAME` or ID:
+  `terraform import dreamrouter_dynamic_dns.home home.duckdns.org`.
+- `secret` is sensitive but, like every Terraform secret, stored in the state.
 
 ## Resource: `dreamrouter_static_route`
 
