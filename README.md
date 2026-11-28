@@ -21,6 +21,9 @@ Terraform or OpenTofu:
   e.g. to a network behind another router on your LAN.
 - **Dynamic DNS** (`dreamrouter_dynamic_dns`, data source `dreamrouter_dynamic_dns_entries`):
   keep a name such as `home.duckdns.org` pointed at your internet address.
+- **VPN server** (`dreamrouter_l2tp_server`, `dreamrouter_vpn_user`, `dreamrouter_radius_server`,
+  data source `dreamrouter_vpn_profile`): an L2TP over IPsec server for the built-in VPN
+  clients of macOS, iOS and Windows, with ready-to-install profiles for Macs, iPhones and iPads.
 - **Internet connections** (`dreamrouter_wan`): PPPoE login, VLAN, DHCP or static, DNS, and the
   port each connection uses, with automatic rollback; data sources `dreamrouter_wans` and
   `dreamrouter_ports`.
@@ -511,6 +514,226 @@ data "dreamrouter_dynamic_dns_entries" "all" {}   # every entry, without secrets
   entry is created again. Import by host name, `INTERFACE/HOST-NAME` or ID:
   `terraform import dreamrouter_dynamic_dns.home home.duckdns.org`.
 - `secret` is sensitive but, like every Terraform secret, stored in the state.
+
+## VPN server: `dreamrouter_l2tp_server`, `dreamrouter_vpn_user`, `dreamrouter_radius_server`
+
+A VPN lets your laptop or phone use your home network from anywhere: reach devices at
+home, and send your traffic out through your home connection. The router's **L2TP over
+IPsec** server works with the VPN clients built into **macOS, iOS, iPadOS and Windows**, so
+nothing has to be installed on them. Android 12 and later have no L2TP client, so they can't
+use it.
+
+Three resources make up the VPN, and a data source writes a profile that sets up Macs,
+iPhones and iPads:
+
+| | |
+|---|---|
+| `dreamrouter_radius_server` | The router's own RADIUS server, which VPN users sign in through. One per router. |
+| `dreamrouter_l2tp_server` | The VPN server: its clients' network, pre-shared key and internet connection. One per router. |
+| `dreamrouter_vpn_user` | A person (or device) who can sign in, with a password. |
+| `dreamrouter_vpn_profile` (data source) | An Apple configuration profile (.mobileconfig) with every setting a device needs. |
+
+### Before you start
+
+1. **The router needs a public IPv4 address.** Compare the address of the connection in
+   `dreamrouter_wans` (or the router's status) with the one websites see, e.g. from
+   <https://ifconfig.me> on a computer at home. If they differ, or the router's starts with
+   `100.64`–`100.127`, your provider shares addresses between customers (CGNAT) and nothing
+   on the internet can reach the router.
+2. **Give your address a name** that keeps working when it changes, with dynamic DNS (see
+   `dreamrouter_dynamic_dns`), e.g. `home.duckdns.org`. Clients connect to that name.
+3. **Use the internet connection that is up.** With two connections, check which one has an
+   address:
+
+   ```hcl
+   data "dreamrouter_wans" "all" {}
+
+   output "wans" {
+     value = [for w in data.dreamrouter_wans.wans : "${w.network_group}: ${w.up ? w.ip : "down"} (${w.role})"]
+   }
+   ```
+
+   `WAN` is `interface = "wan"`, `WAN2` is `"wan2"`. A VPN server on a connection without an
+   address doesn't start; the provider warns when you pick one.
+4. **Choose a network for VPN clients:** a private range none of your networks uses, written
+   as the router's address on it, e.g. `192.168.3.1/24` (clients get 192.168.3.2–254).
+
+### A complete VPN
+
+This creates the VPN with two users and writes a profile for each. The secrets come from
+the `random` provider; nothing secret is written in the configuration.
+
+```hcl
+terraform {
+  required_providers {
+    dreamrouter = { source = "liketed/dreamrouter" }
+    random      = { source = "hashicorp/random" }
+    local       = { source = "hashicorp/local" }
+  }
+}
+
+provider "dreamrouter" {} # DREAMROUTER_HOST, DREAMROUTER_USERNAME, DREAMROUTER_PASSWORD
+
+locals {
+  vpn_name   = "Home VPN"
+  vpn_server = "home.duckdns.org" # your dynamic DNS name
+  vpn_users  = ["anne", "bob"]
+}
+
+resource "random_password" "radius" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "vpn_key" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "user" {
+  for_each = toset(local.vpn_users)
+  length   = 20
+  special  = false
+}
+
+# Users sign in through the router's RADIUS server.
+resource "dreamrouter_radius_server" "this" {
+  secret = random_password.radius.result
+}
+
+resource "dreamrouter_l2tp_server" "home" {
+  name           = local.vpn_name
+  subnet         = "192.168.3.1/24"
+  pre_shared_key = random_password.vpn_key.result
+  interface      = "wan" # or "wan2": the connection that is up
+
+  depends_on = [dreamrouter_radius_server.this]
+}
+
+resource "dreamrouter_vpn_user" "user" {
+  for_each = toset(local.vpn_users)
+  name     = each.key
+  password = random_password.user[each.key].result
+
+  depends_on = [dreamrouter_radius_server.this]
+}
+
+# One profile per user, for their Mac, iPhone or iPad.
+data "dreamrouter_vpn_profile" "user" {
+  for_each      = dreamrouter_vpn_user.user
+  name          = local.vpn_name
+  server        = local.vpn_server
+  account       = each.value.name
+  password      = each.value.password
+  shared_secret = dreamrouter_l2tp_server.home.pre_shared_key
+}
+
+resource "local_sensitive_file" "profile" {
+  for_each        = data.dreamrouter_vpn_profile.user
+  filename        = "${path.module}/${each.key}.mobileconfig"
+  content         = each.value.content
+  file_permission = "0600"
+}
+
+# For devices set up by hand (Windows, or typing it in):
+output "vpn_pre_shared_key" {
+  value     = dreamrouter_l2tp_server.home.pre_shared_key
+  sensitive = true
+}
+
+output "vpn_passwords" {
+  value     = { for name, u in dreamrouter_vpn_user.user : name => u.password }
+  sensitive = true
+}
+```
+
+```bash
+terraform init
+terraform apply
+terraform output -raw vpn_pre_shared_key     # for devices set up by hand
+terraform output -json vpn_passwords
+```
+
+- **Enabled, the server opens the router to IPsec from the internet** (UDP 500 and 4500,
+  and ESP) on the connection, and accepts L2TP (UDP 1701) only inside IPsec. The RADIUS
+  server listens on the LAN; the firewall keeps it unreachable from the internet.
+- `depends_on` makes Terraform turn the RADIUS server on first; without it the router refuses
+  the server (`api.err.RadiusServerNotEnabled`) and the provider says what to add.
+- `enabled = false` closes the ports and keeps the configuration. `dns_servers` (at most two)
+  gives clients DNS servers other than the router; `legacy_ciphers = true` lets old clients
+  in (less secure); `require_mschapv2 = true` accepts only MS-CHAPv2.
+- The pre-shared key, passwords and the RADIUS secret are sensitive, but like every
+  Terraform secret they are stored in the state: keep the state private. The profiles hold
+  the password and pre-shared key too: send each one privately, and delete it after
+  installing.
+- Changes made in the web UI (a new password, key or connection) are set back on the next
+  apply, and a deleted user or server is created again. Destroying `dreamrouter_radius_server`
+  turns the RADIUS server off.
+- Import: `terraform import dreamrouter_l2tp_server.home "Home VPN"` (name or ID),
+  `terraform import 'dreamrouter_vpn_user.user["anne"]' anne`,
+  `terraform import dreamrouter_radius_server.this radius`.
+
+### Setting up devices
+
+Every device needs these settings:
+
+| Setting | Value |
+|---|---|
+| Type | L2TP over IPsec (Windows: "L2TP/IPsec with pre-shared key") |
+| Server | `home.duckdns.org` |
+| Account / user name | the VPN user, e.g. `anne` |
+| Password | `terraform output -json vpn_passwords` |
+| Shared secret / pre-shared key | `terraform output -raw vpn_pre_shared_key` |
+| Send all traffic | on, to reach your home network and use your home connection |
+
+- **Mac, with the profile:** open `anne.mobileconfig`, then **System Settings → General →
+  Device Management**, choose the profile and click **Install**. It is unsigned, so macOS
+  warns first.
+- **iPhone / iPad, with the profile:** AirDrop the file to the device (or open it from
+  Files), then **Settings → Profile Downloaded → Install**.
+- **Mac by hand:** System Settings → **VPN** → **Add VPN Configuration** → **L2TP over
+  IPSec**: Display name, Server address, Account name, User authentication **Password**,
+  Machine authentication **Shared secret**, and under Options **Send all traffic over VPN
+  connection**.
+- **iPhone / iPad by hand:** Settings → General → **VPN & Device Management** → VPN → **Add
+  VPN Configuration** → Type **L2TP**: Description, Server, Account, Password, Secret, and
+  **Send All Traffic** on.
+- **Windows 10 and 11:** Settings → Network & internet → **VPN** → **Add VPN**: VPN provider
+  **Windows (built-in)**, Server name, VPN type **L2TP/IPsec with pre-shared key**, the
+  pre-shared key, Type of sign-in info **User name and password**, and the user name and
+  password.
+
+### Connecting and testing
+
+**Test from outside your home**, e.g. with a laptop on a phone's hotspot: from inside, the
+router can't tell whether the VPN would work from the internet.
+
+- **macOS:** connect from **System Settings → VPN** or the VPN menu-bar icon. Started from
+  the command line (`scutil --nc start`), macOS can't read the shared secret from its
+  keychain and fails with "incorrect user shared secret found".
+- **iPhone / iPad:** Settings → VPN, or Control Center. **Windows:** the network icon in
+  the taskbar → VPN → Connect.
+
+Once connected, `curl -4 https://ifconfig.me` shows your home address, and the router
+answers on its LAN address (e.g. `ping 192.168.1.1`; it doesn't answer on 192.168.3.1).
+
+### Troubleshooting
+
+- **No device can connect, and the provider warned "Internet connection has no address":**
+  the server is on a connection that is down; set `interface` to the one that is up. (The
+  router logs "AddressSelector is not ready".)
+- **"Host not found":** check `dig +short home.duckdns.org` prints your router's address,
+  and that the device has the name right.
+- **It works at home but not outside, or the other way round:** only a test from outside
+  counts; check the router has a public address.
+- **macOS "incorrect user shared secret found"** when started with `scutil --nc start`:
+  start it from System Settings or the menu bar. If it fails there too, the device's shared
+  secret doesn't match `pre_shared_key`.
+- **"Authentication failed":** the user name or password is wrong. After the pre-shared key
+  changes, every device needs the new one: write new profiles, or edit each device.
+- **Someone should lose access:** remove their user. If they knew the pre-shared key, change
+  it too (e.g. `terraform apply -replace=random_password.vpn_key`) and give everyone the new
+  one.
 
 ## Resource: `dreamrouter_static_route`
 
