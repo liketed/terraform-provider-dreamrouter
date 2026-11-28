@@ -703,3 +703,67 @@ data "dreamrouter_static_routes" "all" {
 		},
 	})
 }
+
+// TestAccDynamicDNS creates a temporary "custom" entry whose update server is
+// under .invalid (so the router's updater reaches nobody), changes its secret,
+// imports it and deletes it; other entries are left alone. It checks what the
+// fake can't: that the router returns the password in lists, so changes made
+// in the web UI are seen.
+func TestAccDynamicDNS(t *testing.T) {
+	cfg := func(secret string) string {
+		return fmt.Sprintf(`
+provider "dreamrouter" {}
+resource "dreamrouter_dynamic_dns" "acc" {
+  service   = "custom"
+  host_name = "acc-test.invalid"
+  login     = "acc-test"
+  secret    = %q
+  server    = "ddns.acc-test.invalid/update?host=%%h&ip=%%i"
+}
+data "dreamrouter_dynamic_dns_entries" "all" {
+  depends_on = [dreamrouter_dynamic_dns.acc]
+}
+`, secret)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { accPreCheck(t) },
+		ProtoV6ProviderFactories: providerFactories,
+		CheckDestroy: func(*terraform.State) error {
+			list, err := accClient(t).ListDynamicDNS(context.Background())
+			if err != nil {
+				return err
+			}
+			for _, d := range list {
+				if d.HostName == "acc-test.invalid" {
+					return fmt.Errorf("test entry left on the router")
+				}
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: cfg("first-secret"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet("dreamrouter_dynamic_dns.acc", "id"),
+					resource.TestCheckResourceAttr("dreamrouter_dynamic_dns.acc", "interface", "wan"),
+					resource.TestCheckTypeSetElemNestedAttrs("data.dreamrouter_dynamic_dns_entries.all", "entries.*",
+						map[string]string{"host_name": "acc-test.invalid", "service": "custom", "login": "acc-test"}),
+					func(*terraform.State) error {
+						list, err := accClient(t).ListDynamicDNS(context.Background())
+						if err != nil {
+							return err
+						}
+						for _, d := range list {
+							if d.HostName == "acc-test.invalid" && d.Password != "first-secret" {
+								return fmt.Errorf("the router doesn't return the password in lists (got %d characters)", len(d.Password))
+							}
+						}
+						return nil
+					},
+				),
+			},
+			{Config: cfg("second-secret")},
+			{ResourceName: "dreamrouter_dynamic_dns.acc", ImportState: true, ImportStateId: "wan/acc-test.invalid", ImportStateVerify: true},
+		},
+	})
+}
