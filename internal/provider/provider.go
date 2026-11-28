@@ -181,11 +181,11 @@ func (p *dreamRouterProvider) Configure(ctx context.Context, req provider.Config
 }
 
 func (p *dreamRouterProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{newRecordResource, newReservationResource, newHostResource, newNetworkDHCPResource, newClientBlockResource, newPortForwardResource, newSSHResource, newNetworkResource, newWiFiResource, newWANResource, newStaticRouteResource, newDynamicDNSResource, newRADIUSServerResource, newL2TPServerResource, newVPNUserResource, newWGServerResource, newWGUserResource}
+	return []func() resource.Resource{newRecordResource, newReservationResource, newHostResource, newNetworkDHCPResource, newClientBlockResource, newPortForwardResource, newSSHResource, newNetworkResource, newWiFiResource, newWANResource, newStaticRouteResource, newDynamicDNSResource, newRADIUSServerResource, newL2TPServerResource, newVPNUserResource, newWGServerResource, newWGUserResource, newOVPNServerResource}
 }
 
 func (p *dreamRouterProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{newRecordsDataSource, newNetworksDataSource, newLeasesDataSource, newClientsDataSource, newStatusDataSource, newPortForwardsDataSource, newWANsDataSource, newPortsDataSource, newStaticRoutesDataSource, newDynamicDNSEntriesDataSource, newVPNProfileDataSource, newWGConfigDataSource}
+	return []func() datasource.DataSource{newRecordsDataSource, newNetworksDataSource, newLeasesDataSource, newClientsDataSource, newStatusDataSource, newPortForwardsDataSource, newWANsDataSource, newPortsDataSource, newStaticRoutesDataSource, newDynamicDNSEntriesDataSource, newVPNProfileDataSource, newWGConfigDataSource, newOVPNConfigDataSource}
 }
 
 // parseTimeout accepts Go durations ("2m", "90s") and a bare "0".

@@ -22,7 +22,9 @@ Terraform or OpenTofu:
 - **Dynamic DNS** (`dreamrouter_dynamic_dns`, data source `dreamrouter_dynamic_dns_entries`):
   keep a name such as `home.duckdns.org` pointed at your internet address.
 - **VPN servers**: WireGuard (`dreamrouter_wireguard_server`, `dreamrouter_wireguard_user`,
-  data source `dreamrouter_wireguard_config`) for the WireGuard app on every platform, and
+  data source `dreamrouter_wireguard_config`) for the WireGuard app on every platform,
+  OpenVPN (`dreamrouter_openvpn_server`, data source `dreamrouter_openvpn_config`) over TCP
+  for networks that block other VPNs, and
   L2TP over IPsec (`dreamrouter_l2tp_server`, `dreamrouter_vpn_user`,
   `dreamrouter_radius_server`, data source `dreamrouter_vpn_profile`) for the built-in VPN
   clients of macOS, iOS and Windows.
@@ -599,7 +601,9 @@ terraform apply      # writes anne-phone.conf, anne-laptop.conf, bob-phone.conf
 - Each user gets the next free `address` unless you set one, and a random preshared key
   (`use_preshared_key = false` leaves it out). `allowed_ips` on the data source sends only
   some networks through the VPN, e.g. `["192.168.1.0/24", "192.168.4.0/24"]`.
-- **A lost or stolen device:** remove its user (from `local.devices`), and apply. **New keys
+- **A lost or stolen device:** remove its user (from `local.devices`), and apply. It takes
+  effect at once, even if the device is connected: the router drops everything from a key
+  it no longer has. **New keys
   for a device:** `terraform apply -replace='dreamrouter_wireguard_user.device["anne-phone"]'`,
   then import its new file.
 - A user deleted in the web UI is created again (with new keys: import the new file).
@@ -634,6 +638,75 @@ the router answers, and the router's address (e.g. `http://192.168.1.1`) then op
 - **A handshake but nothing loads:** the file was made with `allowed_ips` for some networks
   only, or for another server.
 - **It stopped after a key or port change:** the device has the old file; import the new one.
+
+## VPN server: `dreamrouter_openvpn_server`
+
+**OpenVPN** is for networks that block other VPNs: over **TCP** it gets through hotel,
+office and school networks that stop WireGuard and L2TP (both UDP). It needs the **OpenVPN
+Connect** app or another OpenVPN client; otherwise prefer WireGuard (above). Its users are
+the same `dreamrouter_vpn_user` resources as the L2TP server's, signing in through the
+router's RADIUS server, and one `.ovpn` file (data source `dreamrouter_openvpn_config`)
+serves them all. The router makes the certificates.
+
+```hcl
+resource "random_password" "radius" {
+  length  = 32
+  special = false
+}
+
+resource "dreamrouter_radius_server" "this" {
+  secret = random_password.radius.result
+}
+
+resource "dreamrouter_openvpn_server" "home" {
+  name      = "OpenVPN"
+  subnet    = "192.168.5.1/24"
+  protocol  = "tcp" # or "udp" (the default)
+  port      = 1194  # not TCP 22, 80, 443 or 8443: the router's own
+  interface = "wan" # the connection that is up
+
+  depends_on = [dreamrouter_radius_server.this]
+}
+
+resource "random_password" "anne" {
+  length  = 20
+  special = false
+}
+
+resource "dreamrouter_vpn_user" "anne" {
+  name       = "anne"
+  password   = random_password.anne.result
+  depends_on = [dreamrouter_radius_server.this]
+}
+
+data "dreamrouter_openvpn_config" "home" {
+  server_id = dreamrouter_openvpn_server.home.id
+  endpoint  = "home.duckdns.org" # your dynamic DNS name
+}
+
+resource "local_sensitive_file" "ovpn" {
+  filename        = "${path.module}/home.ovpn"
+  content         = data.dreamrouter_openvpn_config.home.content
+  file_permission = "0600"
+}
+```
+
+- Import `home.ovpn` into OpenVPN Connect and sign in with the user's name and password
+  (`terraform output`, or the random_password result). **Test from outside your home.**
+- The file sends all traffic through the VPN: the router's own file only routes the LAN, and
+  then iPhones and Macs don't resolve names on the LAN. `split_tunnel = true` keeps it that way.
+- The router allows one OpenVPN server. `protocol` and `port` change in place, and every
+  device then needs the new file. TCP 22, 80, 443 and 8443 are refused: the router's web UI
+  listens on 443 on every interface, so a VPN there couldn't start and the router's own
+  service would be exposed instead.
+- Right after the server is created the router takes a few seconds to make its certificates;
+  the data source waits. Import: `terraform import dreamrouter_openvpn_server.home OpenVPN`.
+- **Someone should lose access:** remove their `dreamrouter_vpn_user`. The password is only
+  checked when a device connects, so a connected device stays connected until it
+  disconnects; to cut it off now, set `enabled = false`, apply, then set it back (the same
+  holds for the L2TP server).
+- **Troubleshooting:** "Auth failed" is a wrong user name or password; names on the LAN not
+  resolving means a split-tunnel file; no connection at all is the same as for WireGuard.
 
 ## VPN server: `dreamrouter_l2tp_server`, `dreamrouter_vpn_user`, `dreamrouter_radius_server`
 
