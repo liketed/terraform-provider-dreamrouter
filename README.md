@@ -21,9 +21,11 @@ Terraform or OpenTofu:
   e.g. to a network behind another router on your LAN.
 - **Dynamic DNS** (`dreamrouter_dynamic_dns`, data source `dreamrouter_dynamic_dns_entries`):
   keep a name such as `home.duckdns.org` pointed at your internet address.
-- **VPN server** (`dreamrouter_l2tp_server`, `dreamrouter_vpn_user`, `dreamrouter_radius_server`,
-  data source `dreamrouter_vpn_profile`): an L2TP over IPsec server for the built-in VPN
-  clients of macOS, iOS and Windows, with ready-to-install profiles for Macs, iPhones and iPads.
+- **VPN servers**: WireGuard (`dreamrouter_wireguard_server`, `dreamrouter_wireguard_user`,
+  data source `dreamrouter_wireguard_config`) for the WireGuard app on every platform, and
+  L2TP over IPsec (`dreamrouter_l2tp_server`, `dreamrouter_vpn_user`,
+  `dreamrouter_radius_server`, data source `dreamrouter_vpn_profile`) for the built-in VPN
+  clients of macOS, iOS and Windows.
 - **Internet connections** (`dreamrouter_wan`): PPPoE login, VLAN, DHCP or static, DNS, and the
   port each connection uses, with automatic rollback; data sources `dreamrouter_wans` and
   `dreamrouter_ports`.
@@ -515,13 +517,131 @@ data "dreamrouter_dynamic_dns_entries" "all" {}   # every entry, without secrets
   `terraform import dreamrouter_dynamic_dns.home home.duckdns.org`.
 - `secret` is sensitive but, like every Terraform secret, stored in the state.
 
+## VPN server: `dreamrouter_wireguard_server` and `dreamrouter_wireguard_user`
+
+**WireGuard** is the VPN to choose unless a device can't install an app: it is faster and
+simpler than L2TP, uses modern cryptography, and the free **WireGuard app** exists for
+**macOS, iOS, iPadOS, Android, Windows and Linux**. Each device has its own key pair, so a
+lost phone is removed without touching the others. WireGuard needs no RADIUS server.
+
+| | |
+|---|---|
+| `dreamrouter_wireguard_server` | The server: its clients' network, UDP port, internet connection and key pair. There can be several. |
+| `dreamrouter_wireguard_user` | A device that can connect: its address and key pair. |
+| `dreamrouter_wireguard_config` (data source) | The device's configuration file, to import into the WireGuard app. |
+
+The requirements are the same as for [L2TP](#vpn-server-dreamrouter_l2tp_server-dreamrouter_vpn_user-dreamrouter_radius_server):
+a **public IPv4 address**, a **dynamic DNS name** such as `home.duckdns.org`, and the
+**internet connection that is up**. Use a private network for VPN clients that no network
+uses, e.g. `192.168.4.1/24`.
+
+### A complete WireGuard VPN
+
+```hcl
+terraform {
+  required_providers {
+    dreamrouter = { source = "liketed/dreamrouter" }
+    local       = { source = "hashicorp/local" }
+  }
+}
+
+provider "dreamrouter" {} # DREAMROUTER_HOST, DREAMROUTER_USERNAME, DREAMROUTER_PASSWORD
+
+locals {
+  endpoint = "home.duckdns.org" # your dynamic DNS name
+  devices  = ["anne-phone", "anne-laptop", "bob-phone"]
+}
+
+resource "dreamrouter_wireguard_server" "home" {
+  name      = "WireGuard VPN"
+  subnet    = "192.168.4.1/24"
+  port      = 51820
+  interface = "wan" # or "wan2": the connection that is up
+}
+
+# The provider makes each device's key pair; the router only gets the public key.
+resource "dreamrouter_wireguard_user" "device" {
+  for_each  = toset(local.devices)
+  server_id = dreamrouter_wireguard_server.home.id
+  name      = each.key
+}
+
+data "dreamrouter_wireguard_config" "device" {
+  for_each          = dreamrouter_wireguard_user.device
+  private_key       = each.value.private_key
+  address           = each.value.address
+  preshared_key     = each.value.preshared_key
+  dns               = ["192.168.4.1"] # the router, on the VPN subnet
+  server_public_key = dreamrouter_wireguard_server.home.public_key
+  endpoint          = local.endpoint
+  port              = dreamrouter_wireguard_server.home.port
+}
+
+resource "local_sensitive_file" "conf" {
+  for_each        = data.dreamrouter_wireguard_config.device
+  filename        = "${path.module}/${each.key}.conf"
+  content         = each.value.content
+  file_permission = "0600"
+}
+```
+
+```bash
+terraform init
+terraform apply      # writes anne-phone.conf, anne-laptop.conf, bob-phone.conf
+```
+
+- **The router accepts WireGuard on the UDP port from the internet.** WireGuard doesn't
+  answer anything not signed with a key it knows.
+- **Keys:** the provider makes the server's key pair (or set `private_key`) and each user's
+  (the private key is kept in the Terraform state, so the configuration can be written; keep
+  the state private). For a device that makes its own keys, set `public_key` instead: its
+  private key never leaves the device, and you set up that device by hand.
+- Each user gets the next free `address` unless you set one, and a random preshared key
+  (`use_preshared_key = false` leaves it out). `allowed_ips` on the data source sends only
+  some networks through the VPN, e.g. `["192.168.1.0/24", "192.168.4.0/24"]`.
+- **A lost or stolen device:** remove its user (from `local.devices`), and apply. **New keys
+  for a device:** `terraform apply -replace='dreamrouter_wireguard_user.device["anne-phone"]'`,
+  then import its new file.
+- A user deleted in the web UI is created again (with new keys: import the new file).
+  Changing `port` changes the server in place, and every device needs a new file (they are
+  rewritten on apply). Destroying the server deletes its users.
+- Import: `terraform import dreamrouter_wireguard_server.home "WireGuard VPN"` and
+  `terraform import 'dreamrouter_wireguard_user.device["anne-phone"]' "WireGuard VPN/anne-phone"`.
+  The router doesn't have users' private keys, so an imported user has none: give it new keys
+  with `-replace` to write its file.
+
+### Setting up devices
+
+Install the **WireGuard app** (App Store, Google Play, <https://www.wireguard.com/install/>),
+then import the device's `.conf` file:
+
+- **iPhone / iPad:** AirDrop the file and open it with WireGuard, or **+** → **Create from
+  file or archive**. Or show it as a QR code on your computer (`qrencode -t ansiutf8 <
+  anne-phone.conf`) and use **+** → **Create from QR code**.
+- **Android:** **+** → **Scan from QR code** or **Import from file or archive**.
+- **macOS / Windows:** **Import tunnel(s) from file**.
+- **Linux:** `sudo cp anne-laptop.conf /etc/wireguard/wg0.conf && sudo wg-quick up wg0`.
+
+Delete the file once it is imported: it holds the device's private key. **Test from
+outside your home** (a phone on mobile data with Wi-Fi off): the app shows a handshake once
+the router answers, and the router's address (e.g. `http://192.168.1.1`) then opens.
+
+### Troubleshooting
+
+- **No handshake:** the server is on a connection without an address (the provider warns;
+  set `interface` to the one that is up), the dynamic DNS name doesn't point at your
+  address, or the router has no public address.
+- **A handshake but nothing loads:** the file was made with `allowed_ips` for some networks
+  only, or for another server.
+- **It stopped after a key or port change:** the device has the old file; import the new one.
+
 ## VPN server: `dreamrouter_l2tp_server`, `dreamrouter_vpn_user`, `dreamrouter_radius_server`
 
 A VPN lets your laptop or phone use your home network from anywhere: reach devices at
 home, and send your traffic out through your home connection. The router's **L2TP over
 IPsec** server works with the VPN clients built into **macOS, iOS, iPadOS and Windows**, so
 nothing has to be installed on them. Android 12 and later have no L2TP client, so they can't
-use it.
+use it: use WireGuard (above) for them, and for anything that can install an app.
 
 Three resources make up the VPN, and a data source writes a profile that sets up Macs,
 iPhones and iPads:
