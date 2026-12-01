@@ -1308,13 +1308,16 @@ output "wan_ip" {
 ```
 
 Attributes: `name`, `model`, `os_version`, `network_version`, `timezone`, `uptime`,
-`internet_status`, `wan_up`, `wan_ip`, `isp`, `asn`, `wan_interface`, `wan_link_mbps`,
+`internet_status`, `wan_network_group`, `wan_up`, `wan_ip`, `isp`, `asn`, `wan_interface`, `wan_link_mbps`,
 `pppoe`, `latency_ms`, `cpu_percent`, `memory_percent`, `cpu_temperature`, `clients`,
 `wired_clients`, `wifi_clients`, `access_points`, `switches`, `update_available`,
 `speedtest_run`, `speedtest_download_mbps`, `speedtest_upload_mbps`, and `devices` (each
 with `name`, `model`, `type`, `mac`, `ip`, `version`, `online`, `upgradable` and
-`upgrade_to`). The access point and switch counts include the router's own built-in Wi-Fi
-and switch ports.
+`upgrade_to`), and `wans` (every internet connection: `network_group`, `interface`, `up`,
+`ip`). The `wan_*` attributes describe the connection in use, named by `wan_network_group`
+(`"WAN"` for Internet 1, `"WAN2"` for Internet 2): after a failover, or with Internet 2
+primary, that's Internet 2. The access point and switch counts include the router's own
+built-in Wi-Fi and switch ports.
 
 Most of these change all the time. The stable ones, such as `wan_ip` and the versions,
 are the useful inputs elsewhere, for example the WAN IP address in a DNS record at another
