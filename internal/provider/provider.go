@@ -48,6 +48,7 @@ type providerModel struct {
 // providerData is what resources and data sources receive from Configure.
 type providerData struct {
 	client         *unifi.Client
+	host           string // the router's address, as configured
 	reportedWaited atomic.Bool
 }
 
@@ -159,8 +160,9 @@ func (p *dreamRouterProvider) Configure(ctx context.Context, req provider.Config
 		return
 	}
 
+	host := firstNonEmpty(cfg.Host.ValueString(), os.Getenv("DREAMROUTER_HOST"), defaultHost)
 	c, err := unifi.New(unifi.Config{
-		Host:               firstNonEmpty(cfg.Host.ValueString(), os.Getenv("DREAMROUTER_HOST"), defaultHost),
+		Host:               host,
 		Site:               firstNonEmpty(cfg.Site.ValueString(), defaultSite),
 		Username:           firstNonEmpty(cfg.Username.ValueString(), os.Getenv("DREAMROUTER_USERNAME"), os.Getenv("UNIFI_USER"), defaultUsername),
 		Password:           password,
@@ -175,13 +177,13 @@ func (p *dreamRouterProvider) Configure(ctx context.Context, req provider.Config
 		resp.Diagnostics.AddError("Invalid provider configuration", err.Error())
 		return
 	}
-	data := &providerData{client: c}
+	data := &providerData{client: c, host: host}
 	resp.ResourceData = data
 	resp.DataSourceData = data
 }
 
 func (p *dreamRouterProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{newRecordResource, newReservationResource, newHostResource, newNetworkDHCPResource, newClientBlockResource, newPortForwardResource, newSSHResource, newNetworkResource, newWiFiResource, newWANResource, newStaticRouteResource, newDynamicDNSResource, newRADIUSServerResource, newL2TPServerResource, newVPNUserResource, newWGServerResource, newWGUserResource, newOVPNServerResource}
+	return []func() resource.Resource{newRecordResource, newReservationResource, newHostResource, newNetworkDHCPResource, newClientBlockResource, newPortForwardResource, newSSHResource, newNetworkResource, newWiFiResource, newWANResource, newStaticRouteResource, newDynamicDNSResource, newRADIUSServerResource, newL2TPServerResource, newVPNUserResource, newWGServerResource, newWGUserResource, newOVPNServerResource, newCertificateResource}
 }
 
 func (p *dreamRouterProvider) DataSources(context.Context) []func() datasource.DataSource {
