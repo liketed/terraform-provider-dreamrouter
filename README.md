@@ -15,6 +15,8 @@ Terraform or OpenTofu:
 - **Port forwarding** (`dreamrouter_port_forward`): ports opened to the internet and
   forwarded to a device on your network.
 - **SSH** (`dreamrouter_ssh`): SSH to the router and to adopted devices, on or off.
+- **The router's HTTPS certificate** (`dreamrouter_certificate`): a certificate from your own
+  certificate authority for the web interface and API, instead of the self-signed one.
 - **Networks and Wi-Fi networks** (`dreamrouter_network`, `dreamrouter_wifi`): e.g. a Wi-Fi
   network for children with its own DNS servers.
 - **Static routes** (`dreamrouter_static_route`, data source `dreamrouter_static_routes`):
@@ -132,7 +134,8 @@ provider "dreamrouter" {
   host     = "192.168.1.1"   # or DREAMROUTER_HOST
   username = "admin"         # or DREAMROUTER_USERNAME, then UNIFI_USER
   site     = "default"
-  insecure = true            # skip TLS verification (the router's certificate is self-signed)
+  insecure = true            # skip TLS verification (the router's certificate is self-signed;
+                             # see dreamrouter_certificate to use your own and verify it)
 
   login_retry_timeout = "2m" # or DREAMROUTER_LOGIN_RETRY_TIMEOUT; "0" disables retrying
 }
@@ -1006,6 +1009,79 @@ them before applying:
 Changes made in the web UI are put back on the next apply, a rule deleted there is created
 again, and rules made in the web UI can be imported by name:
 `terraform import dreamrouter_port_forward.web web`.
+
+## Resource: `dreamrouter_certificate`
+
+Out of the box the router's web interface and API use a self-signed certificate for
+`unifi.local`, so browsers warn about it and the provider needs `insecure = true`. If your
+devices trust a certificate authority (CA) of your own, give the router a certificate from it
+(UniFi OS: **Settings → Control Plane → Console → Certificates**):
+
+```hcl
+resource "dreamrouter_dns_record" "gw" {
+  type  = "A"
+  name  = "gw.home.internal"
+  value = "192.168.1.1"
+}
+
+resource "dreamrouter_certificate" "gw" {
+  name            = "gw.home.internal ${substr(sha256(file("gw.home.internal.crt")), 0, 8)}"
+  certificate_pem = file("gw.home.internal.crt")
+  private_key_pem = file("gw.home.internal.key")
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+```
+
+**The certificate.** Browsers, and especially Apple devices, accept it only with:
+
+- the router's name, and its IP address if you also open it by address, as **Subject
+  Alternative Names**;
+- **extended key usage: server authentication**;
+- a validity of **825 days or less**. iPhones, iPads and Macs refuse longer ones, even from a
+  CA they trust;
+- an RSA or EC key **without a passphrase**.
+
+The [drctl README](https://github.com/liketed/drctl#the-routers-https-certificate) shows
+how to issue one with OpenSSL. The provider checks the files at plan time: what the router
+would refuse (a key that isn't the certificate's, an encrypted key, an expired
+certificate, no host name) is an error; what browsers would refuse, or a certificate that
+doesn't cover the provider's `host`, is a warning.
+
+**The account.** Only the **Owner** and **Super Administrators** may manage certificates.
+If the provider logs in with a local account limited to the Network application (a custom
+role), the router answers HTTP 403. Give that account Full admin privileges (the Super
+Administrator role) in **Settings → Admins & Users**.
+
+**What happens:**
+
+- `active` (default `true`) makes the router serve the certificate: its web server reloads,
+  nothing restarts, and VPNs and the network aren't affected. `active = false`, or
+  destroying the active certificate, goes back to the router's own certificate.
+- If another certificate is activated in the web interface, the next apply sets this one
+  back. Only one certificate can be active: don't make two resources active.
+- **Renewing.** Changing `certificate_pem` or `private_key_pem` replaces the certificate.
+  The router refuses a second certificate with the same name, so name it after the
+  certificate as above. With `create_before_destroy` the new one is uploaded and activated
+  before the old one is deleted, so the router never falls back to its own certificate.
+- The private key is sent only to the router, but it is kept in the Terraform state: protect
+  the state. The router's list of certificates never includes the key, so certificates
+  can't be imported.
+- `valid_to` shows when it expires; the router doesn't renew uploaded certificates.
+
+**Verifying the router.** Once the certificate is active, and the machine running Terraform
+trusts your CA (on macOS, in the System keychain; on Linux, in the system's CA bundle or
+`SSL_CERT_FILE`), the provider can check the router's certificate instead of skipping the
+check:
+
+```hcl
+provider "dreamrouter" {
+  host     = "gw.home.internal" # or 192.168.1.1, if the certificate covers it
+  insecure = false
+}
+```
 
 ## Resource: `dreamrouter_ssh`
 
