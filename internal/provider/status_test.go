@@ -27,6 +27,7 @@ output "wan_ip" { value = data.dreamrouter_status.router.wan_ip }
 					resource.TestCheckResourceAttr(s, "network_version", "10.6.106"),
 					resource.TestCheckResourceAttr(s, "uptime", "581855"),
 					resource.TestCheckResourceAttr(s, "internet_status", "ok"),
+					resource.TestCheckResourceAttr(s, "wan_network_group", "WAN"),
 					resource.TestCheckResourceAttr(s, "wan_up", "true"),
 					resource.TestCheckResourceAttr(s, "isp", "Example ISP"),
 					resource.TestCheckResourceAttr(s, "asn", "64500"),
@@ -65,5 +66,27 @@ output "wan_ip" { value = data.dreamrouter_status.router.wan_ip }
 				),
 			},
 		},
+	})
+}
+
+// With Internet 1 down and traffic on Internet 2, the wan_* attributes
+// describe Internet 2.
+func TestStatusDataSourceSecondWANInUse(t *testing.T) {
+	r := fakerouter.New()
+	defer r.Close()
+	r.AddWAN2()
+	r.SetPortLink("eth4", true)
+	r.SetPortLink("eth3", false)
+	s := "data.dreamrouter_status.router"
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: providerFactories,
+		Steps: []resource.TestStep{{
+			Config: fakeProviderConfig(r) + `data "dreamrouter_status" "router" {}`,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(s, "wan_network_group", "WAN2"),
+				resource.TestCheckResourceAttr(s, "wan_interface", "eth4"),
+				resource.TestCheckResourceAttr(s, "wan_up", "true"),
+			),
+		}},
 	})
 }

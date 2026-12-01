@@ -53,11 +53,12 @@ output "firmware" {
 - `timezone` (String) The router's time zone, e.g. "Europe/Dublin".
 - `update_available` (Boolean) Whether the Network application or any UniFi device has an update available.
 - `uptime` (Number) Seconds since the router started.
-- `wan_interface` (String) The WAN port, e.g. "eth3".
+- `wan_interface` (String) The WAN port of the connection in use, e.g. "eth3".
 - `wan_ip` (String) The public (WAN) IP address.
-- `wan_link_mbps` (Number) The WAN port's link speed in Mbit/s.
-- `wan_up` (Boolean) Whether the (first) WAN link is up.
-- `wans` (Attributes List) Every internet connection's live state (the wan_* attributes cover only the first). (see [below for nested schema](#nestedatt--wans))
+- `wan_link_mbps` (Number) That port's link speed in Mbit/s.
+- `wan_network_group` (String) The internet connection in use, which the wan_* attributes describe: "WAN" (Internet 1) or "WAN2" (Internet 2), e.g. after a failover or with Internet 2 primary.
+- `wan_up` (Boolean) Whether the WAN link of the connection in use is up.
+- `wans` (Attributes List) Every internet connection's live state (the wan_* attributes cover only the one in use). (see [below for nested schema](#nestedatt--wans))
 - `wifi_clients` (Number) Wi-Fi clients connected now.
 - `wired_clients` (Number) Wired clients connected now.
 
