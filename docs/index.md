@@ -84,8 +84,9 @@ has a reservation, and says how to import it instead.
 
 ### Optional
 
+- `ca_cert_file` (String) Path of a CA certificate (PEM) the router's certificate must be signed by, e.g. after dreamrouter_certificate gave it one from your own CA. The router is then verified against this CA alone, whether or not the machine trusts it, and insecure is ignored; host must be a name or address the router's certificate covers. Defaults to the DREAMROUTER_CA_CERT environment variable.
 - `host` (String) Router address, optionally with a port. Defaults to the DREAMROUTER_HOST environment variable, then 192.168.1.1.
-- `insecure` (Boolean) Skip TLS certificate verification. Defaults to true (or DREAMROUTER_INSECURE), because the router uses a self-signed certificate out of the box.
+- `insecure` (Boolean) Skip TLS certificate verification. Defaults to true (or DREAMROUTER_INSECURE), because the router uses a self-signed certificate out of the box. Ignored with ca_cert_file.
 - `login_retry_timeout` (String) How long to keep retrying when the router refuses to log in because its login limit has been reached (HTTP 429), as a duration such as "2m" or "90s". "0" fails immediately. Defaults to the DREAMROUTER_LOGIN_RETRY_TIMEOUT environment variable, then "2m".
 - `password` (String, Sensitive) Password for the account. Defaults to the DREAMROUTER_PASSWORD or UNIFI_PASS environment variable. Prefer the environment variable to keep it out of configuration.
 - `site` (String) UniFi Network site name. Defaults to "default".

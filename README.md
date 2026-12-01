@@ -147,7 +147,8 @@ provider "dreamrouter" {
 | `username` | `admin` | `DREAMROUTER_USERNAME`, `UNIFI_USER` | Local UniFi OS account. |
 | `password` | – (required) | `DREAMROUTER_PASSWORD`, `UNIFI_PASS` | Password for that account. |
 | `site` | `default` | – | UniFi Network site name. |
-| `insecure` | `true` | `DREAMROUTER_INSECURE` | Skip TLS certificate verification. |
+| `insecure` | `true` | `DREAMROUTER_INSECURE` | Skip TLS certificate verification. Ignored with `ca_cert_file`. |
+| `ca_cert_file` | – | `DREAMROUTER_CA_CERT` | Verify the router against this CA certificate (PEM). See [`dreamrouter_certificate`](#resource-dreamrouter_certificate). |
 | `login_retry_timeout` | `2m` | `DREAMROUTER_LOGIN_RETRY_TIMEOUT` | How long to keep retrying when the router's login limit is reached. See [Login limit](#login-limit). |
 
 Set the password in the environment rather than in configuration:
@@ -1071,17 +1072,22 @@ Administrator role) in **Settings → Admins & Users**.
   can't be imported.
 - `valid_to` shows when it expires; the router doesn't renew uploaded certificates.
 
-**Verifying the router.** Once the certificate is active, and the machine running Terraform
-trusts your CA (on macOS, in the System keychain; on Linux, in the system's CA bundle or
-`SSL_CERT_FILE`), the provider can check the router's certificate instead of skipping the
-check:
+**Verifying the router.** Once the certificate is active, the provider can check the
+router's certificate instead of skipping the check. Give it your CA's certificate (public,
+not its key); this works on any machine, whether or not it trusts the CA, and only that CA
+is accepted:
 
 ```hcl
 provider "dreamrouter" {
-  host     = "gw.home.internal" # or 192.168.1.1, if the certificate covers it
-  insecure = false
+  host         = "gw.home.internal" # a name or address the router's certificate covers
+  ca_cert_file = pathexpand("~/ca/ca.crt") # or DREAMROUTER_CA_CERT
 }
 ```
+
+If the router presents a certificate that CA didn't sign, or `host` isn't one the
+certificate covers, the provider stops and says which. Alternatively, on a machine that
+already trusts the CA (on macOS, in the System keychain; on Linux, in the system's CA
+bundle), `insecure = false` verifies against the system's trusted CAs.
 
 ## Resource: `dreamrouter_ssh`
 

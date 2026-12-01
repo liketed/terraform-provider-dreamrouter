@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -41,6 +43,7 @@ type providerModel struct {
 	Username types.String `tfsdk:"username"`
 	Password types.String `tfsdk:"password"`
 	Insecure types.Bool   `tfsdk:"insecure"`
+	CACert   types.String `tfsdk:"ca_cert_file"`
 
 	LoginRetryTimeout types.String `tfsdk:"login_retry_timeout"`
 }
@@ -110,7 +113,14 @@ func (p *dreamRouterProvider) Schema(_ context.Context, _ provider.SchemaRequest
 			"insecure": schema.BoolAttribute{
 				Optional: true,
 				Description: "Skip TLS certificate verification. Defaults to true (or DREAMROUTER_INSECURE), " +
-					"because the router uses a self-signed certificate out of the box.",
+					"because the router uses a self-signed certificate out of the box. Ignored with ca_cert_file.",
+			},
+			"ca_cert_file": schema.StringAttribute{
+				Optional: true,
+				Description: "Path of a CA certificate (PEM) the router's certificate must be signed by, e.g. after " +
+					"dreamrouter_certificate gave it one from your own CA. The router is then verified against this CA " +
+					"alone, whether or not the machine trusts it, and insecure is ignored; host must be a name or " +
+					"address the router's certificate covers. Defaults to the DREAMROUTER_CA_CERT environment variable.",
 			},
 		},
 	}
@@ -124,7 +134,7 @@ func (p *dreamRouterProvider) Configure(ctx context.Context, req provider.Config
 	}
 	for name, v := range map[string]interface{ IsUnknown() bool }{
 		"host": cfg.Host, "site": cfg.Site, "username": cfg.Username, "password": cfg.Password, "insecure": cfg.Insecure,
-		"login_retry_timeout": cfg.LoginRetryTimeout,
+		"login_retry_timeout": cfg.LoginRetryTimeout, "ca_cert_file": cfg.CACert,
 	} {
 		if v.IsUnknown() {
 			resp.Diagnostics.AddAttributeError(path.Root(name), "Unknown provider configuration",
@@ -142,6 +152,20 @@ func (p *dreamRouterProvider) Configure(ctx context.Context, req provider.Config
 	}
 	if !cfg.Insecure.IsNull() {
 		insecure = cfg.Insecure.ValueBool()
+	}
+	var caCert []byte
+	if f := firstNonEmpty(cfg.CACert.ValueString(), os.Getenv("DREAMROUTER_CA_CERT")); f != "" {
+		if rest, ok := strings.CutPrefix(f, "~/"); ok {
+			if home, err := os.UserHomeDir(); err == nil {
+				f = filepath.Join(home, rest)
+			}
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("ca_cert_file"), "Cannot read the CA certificate", err.Error())
+			return
+		}
+		caCert = b
 	}
 	retryTimeout := defaultLoginRetryTimeout
 	if s := firstNonEmpty(cfg.LoginRetryTimeout.ValueString(), os.Getenv("DREAMROUTER_LOGIN_RETRY_TIMEOUT")); s != "" {
@@ -167,6 +191,7 @@ func (p *dreamRouterProvider) Configure(ctx context.Context, req provider.Config
 		Username:           firstNonEmpty(cfg.Username.ValueString(), os.Getenv("DREAMROUTER_USERNAME"), os.Getenv("UNIFI_USER"), defaultUsername),
 		Password:           password,
 		InsecureSkipVerify: insecure,
+		CACertPEM:          caCert,
 		LoginRetryTimeout:  retryTimeout,
 		CacheTTL:           30 * time.Second, // one plan/apply's reads share a record list
 		Logf: func(ctx context.Context, msg string) {
