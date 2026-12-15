@@ -48,7 +48,7 @@ resource "dreamrouter_wan" "failover" {
 - `ipv6_address` (String) Static IPv6 address with prefix length, e.g. "2001:db8::2/64"; required for ipv6 = "static".
 - `ipv6_dns_servers` (List of String) IPv6 DNS servers the router itself uses, up to two. Left out: the provider's.
 - `ipv6_gateway` (String) Static IPv6 gateway; required for ipv6 = "static".
-- `ipv6_pd_size` (Number) With prefix delegation: the prefix size to ask for, 48 to 64 (e.g. 56). Left out: whatever the provider gives.
+- `ipv6_pd_size` (Number) With prefix delegation: the prefix size to ask for, 48 to 64 (e.g. 56). Left out: whatever the provider gives. This is a request: the provider may delegate a different size, and the router doesn't report the prefix it got.
 - `ipv6_prefix_delegation` (Boolean) With dhcpv6: delegate the provider's prefix to your networks (dreamrouter_network_ipv6). Left out: true.
 - `password` (String, Sensitive) PPPoE password; required for pppoe. Changed in the web UI, it is set back.
 - `port` (String) The port the connection uses: its name ("Port 3", "SFP+ 1"), number ("3") or interface ("eth2"). The port it leaves becomes a LAN port. Left out: not managed.

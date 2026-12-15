@@ -940,6 +940,10 @@ IPv6 takes two steps: the internet connection gets IPv6 and a **delegated prefix
 the provider (often a /56: 256 /64 networks), then each network takes a /64 of it and
 advertises it to devices, which make their own addresses.
 
+The router doesn't report the delegated prefix, only the size it asks for
+(`ipv6_pd_size`), so neither Terraform nor `dreamrouter_status` can tell you the size the
+provider actually gave; the networks' `subnets` show where it starts.
+
 ```hcl
 resource "dreamrouter_wan" "internet" {
   name = "Internet 2"

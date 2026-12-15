@@ -146,7 +146,7 @@ func (r *wanResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 			},
 			"ipv6_pd_size": schema.Int64Attribute{
 				Optional:    true,
-				Description: "With prefix delegation: the prefix size to ask for, 48 to 64 (e.g. 56). Left out: whatever the provider gives.",
+				Description: "With prefix delegation: the prefix size to ask for, 48 to 64 (e.g. 56). Left out: whatever the provider gives. This is a request: the provider may delegate a different size, and the router doesn't report the prefix it got.",
 				Validators:  []validator.Int64{int64validator.Between(48, 64)},
 			},
 			"ipv6_dns_servers": schema.ListAttribute{
