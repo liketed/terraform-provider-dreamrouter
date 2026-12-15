@@ -208,7 +208,7 @@ func (p *dreamRouterProvider) Configure(ctx context.Context, req provider.Config
 }
 
 func (p *dreamRouterProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{newRecordResource, newReservationResource, newHostResource, newNetworkDHCPResource, newClientBlockResource, newPortForwardResource, newSSHResource, newNetworkResource, newWiFiResource, newWANResource, newStaticRouteResource, newDynamicDNSResource, newRADIUSServerResource, newL2TPServerResource, newVPNUserResource, newWGServerResource, newWGUserResource, newOVPNServerResource, newCertificateResource}
+	return []func() resource.Resource{newRecordResource, newReservationResource, newHostResource, newNetworkDHCPResource, newClientBlockResource, newPortForwardResource, newSSHResource, newNetworkResource, newWiFiResource, newWANResource, newStaticRouteResource, newDynamicDNSResource, newRADIUSServerResource, newL2TPServerResource, newVPNUserResource, newWGServerResource, newWGUserResource, newOVPNServerResource, newCertificateResource, newNetworkIPv6Resource}
 }
 
 func (p *dreamRouterProvider) DataSources(context.Context) []func() datasource.DataSource {

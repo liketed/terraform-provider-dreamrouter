@@ -66,6 +66,7 @@ type statusWANModel struct {
 	Interface    types.String `tfsdk:"interface"`
 	Up           types.Bool   `tfsdk:"up"`
 	IP           types.String `tfsdk:"ip"`
+	IPv6         types.List   `tfsdk:"ipv6"`
 }
 
 func newStatusDataSource() datasource.DataSource { return &statusDataSource{} }
@@ -141,6 +142,8 @@ func (d *statusDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 					"interface":     str(`The port's interface, e.g. "eth3".`),
 					"up":            boo("Whether it is up."),
 					"ip":            str("Its public address; empty if down."),
+					"ipv6": schema.ListAttribute{Computed: true, ElementType: types.StringType,
+						Description: "Its global IPv6 addresses, if it has IPv6 (the first address of the delegated prefix, with DHCPv6)."},
 				}},
 			},
 		},
@@ -185,7 +188,7 @@ func (d *statusDataSource) Read(ctx context.Context, _ datasource.ReadRequest, r
 	m.WANs = []statusWANModel{}
 	for _, l := range s.WANs {
 		m.WANs = append(m.WANs, statusWANModel{NetworkGroup: types.StringValue(l.NetworkGroup), Interface: types.StringValue(l.Interface),
-			Up: types.BoolValue(l.Up), IP: types.StringValue(l.IP)})
+			Up: types.BoolValue(l.Up), IP: types.StringValue(l.IP), IPv6: listOf(l.IPv6)})
 	}
 	if !s.SpeedTest.Run.IsZero() {
 		m.SpeedTestRun = types.StringValue(s.SpeedTest.Run.UTC().Format(time.RFC3339))

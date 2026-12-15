@@ -54,6 +54,13 @@ type wanModel struct {
 	Port       types.String `tfsdk:"port"`
 	ForcePort  types.Bool   `tfsdk:"force_port"`
 	Primary    types.Bool   `tfsdk:"primary"`
+
+	IPv6           types.String `tfsdk:"ipv6"`
+	IPv6Delegation types.Bool   `tfsdk:"ipv6_prefix_delegation"`
+	IPv6PDSize     types.Int64  `tfsdk:"ipv6_pd_size"`
+	IPv6DNS        types.List   `tfsdk:"ipv6_dns_servers"`
+	IPv6Address    types.String `tfsdk:"ipv6_address"`
+	IPv6Gateway    types.String `tfsdk:"ipv6_gateway"`
 }
 
 func newWANResource() resource.Resource { return &wanResource{} }
@@ -125,6 +132,37 @@ func (r *wanResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 					"Set it on one connection only; false only checks (switch by setting true on the other connection). " +
 					"Left out: not managed.",
 			},
+			"ipv6": schema.StringAttribute{
+				Optional: true,
+				Description: `How the connection gets IPv6: "dhcpv6" (the usual, also over PPPoE; the provider can then ` +
+					`delegate a prefix for your networks), "slaac", "static" or "off". Left out: IPv6 is not managed. ` +
+					`Changing it makes the connection reconnect.`,
+				Validators: []validator.String{stringvalidator.OneOf("dhcpv6", "slaac", "static", "off")},
+			},
+			"ipv6_prefix_delegation": schema.BoolAttribute{
+				Optional: true,
+				Description: "With dhcpv6: delegate the provider's prefix to your networks (dreamrouter_network_ipv6). " +
+					"Left out: true.",
+			},
+			"ipv6_pd_size": schema.Int64Attribute{
+				Optional:    true,
+				Description: "With prefix delegation: the prefix size to ask for, 48 to 64 (e.g. 56). Left out: whatever the provider gives.",
+				Validators:  []validator.Int64{int64validator.Between(48, 64)},
+			},
+			"ipv6_dns_servers": schema.ListAttribute{
+				Optional:    true,
+				ElementType: types.StringType,
+				Description: "IPv6 DNS servers the router itself uses, up to two. Left out: the provider's.",
+				Validators:  []validator.List{listvalidator.SizeBetween(1, 2)},
+			},
+			"ipv6_address": schema.StringAttribute{
+				Optional:    true,
+				Description: `Static IPv6 address with prefix length, e.g. "2001:db8::2/64"; required for ipv6 = "static".`,
+			},
+			"ipv6_gateway": schema.StringAttribute{
+				Optional:    true,
+				Description: `Static IPv6 gateway; required for ipv6 = "static".`,
+			},
 			"force_port": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(false),
 				Description: "Move to port even if LAN devices are connected to it (they lose their connection).",
@@ -166,7 +204,37 @@ func (m wanModel) apply(w unifi.WAN) (unifi.WAN, error) {
 		}
 		w.IP, w.Netmask, w.Gateway = p.Addr().String(), netmaskOf(p.Bits()), m.Gateway.ValueString()
 	}
-	return w, check.WAN(&w)
+	if err := check.WAN(&w); err != nil {
+		return w, err
+	}
+	if m.IPv6.IsNull() {
+		return w, nil // not managed
+	}
+	v := unifi.WANIPv6{Mode: m.IPv6.ValueString(), Delegation: unifi.DelegationNone, PDSizeAuto: true, IPv6DNSPreference: "auto"}
+	if v.Mode == "off" {
+		v.Mode = unifi.IPv6Off
+	}
+	if v.Mode == unifi.IPv6DHCPv6 && (m.IPv6Delegation.IsNull() || m.IPv6Delegation.ValueBool()) {
+		v.Delegation = unifi.DelegationPD
+		if !m.IPv6PDSize.IsNull() {
+			v.PDSizeAuto, v.PDSize = false, unifi.Number(m.IPv6PDSize.ValueInt64())
+		}
+	}
+	if dns, ok := stringList(m.IPv6DNS); ok && len(dns) > 0 {
+		v.IPv6DNSPreference, v.IPv6DNS1 = "manual", dns[0]
+		if len(dns) > 1 {
+			v.IPv6DNS2 = dns[1]
+		}
+	}
+	if v.Mode == unifi.IPv6Static {
+		p, err := netip.ParsePrefix(m.IPv6Address.ValueString())
+		if err != nil || !p.Addr().Is6() {
+			return w, fmt.Errorf("ipv6_address %q must be an IPv6 address with a prefix length, e.g. 2001:db8::2/64", m.IPv6Address.ValueString())
+		}
+		v.IPv6Address, v.IPv6PrefixLen, v.IPv6Gateway = p.Addr().String(), unifi.Number(p.Bits()), m.IPv6Gateway.ValueString()
+	}
+	w.WANIPv6 = v
+	return w, check.WANIPv6(&w.WANIPv6)
 }
 
 func netmaskOf(bits int) string {
@@ -193,7 +261,22 @@ func (r *wanResource) ValidateConfig(ctx context.Context, req resource.ValidateC
 			resp.Diagnostics.AddError("Missing static address", `type = "static" needs ip and gateway.`)
 		}
 	}
-	if cfg.Username.IsUnknown() || cfg.Password.IsUnknown() || cfg.IP.IsUnknown() || cfg.Gateway.IsUnknown() || cfg.DNSServers.IsUnknown() || resp.Diagnostics.HasError() {
+	if v := cfg.IPv6.ValueString(); !cfg.IPv6.IsUnknown() {
+		if v != "dhcpv6" && (!cfg.IPv6Delegation.IsNull() || !cfg.IPv6PDSize.IsNull()) {
+			resp.Diagnostics.AddError("IPv6 prefix delegation needs DHCPv6", `ipv6_prefix_delegation and ipv6_pd_size go with ipv6 = "dhcpv6".`)
+		}
+		if v == "static" && (cfg.IPv6Address.IsNull() || cfg.IPv6Gateway.IsNull()) {
+			resp.Diagnostics.AddError("Missing static IPv6 address", `ipv6 = "static" needs ipv6_address and ipv6_gateway.`)
+		}
+		if v != "static" && (!cfg.IPv6Address.IsNull() || !cfg.IPv6Gateway.IsNull()) {
+			resp.Diagnostics.AddError("Static IPv6 address without static IPv6", `ipv6_address and ipv6_gateway go with ipv6 = "static".`)
+		}
+		if !cfg.IPv6Delegation.IsNull() && !cfg.IPv6Delegation.ValueBool() && !cfg.IPv6PDSize.IsNull() {
+			resp.Diagnostics.AddError("Prefix size without delegation", "ipv6_pd_size needs ipv6_prefix_delegation.")
+		}
+	}
+	if cfg.Username.IsUnknown() || cfg.Password.IsUnknown() || cfg.IP.IsUnknown() || cfg.Gateway.IsUnknown() || cfg.DNSServers.IsUnknown() ||
+		cfg.IPv6.IsUnknown() || cfg.IPv6DNS.IsUnknown() || cfg.IPv6Address.IsUnknown() || cfg.IPv6Gateway.IsUnknown() || resp.Diagnostics.HasError() {
 		return
 	}
 	if _, err := cfg.apply(unifi.WAN{}); err != nil {
@@ -240,6 +323,29 @@ func wanState(w unifi.WAN, ports []unifi.Port, prev wanModel) wanModel {
 			m.IP = types.StringValue(fmt.Sprintf("%s/%d", w.IP, bits))
 		}
 		m.Gateway = types.StringValue(w.Gateway)
+	}
+	m.IPv6, m.IPv6Delegation, m.IPv6PDSize, m.IPv6DNS = types.StringNull(), types.BoolNull(), types.Int64Null(), types.ListNull(types.StringType)
+	m.IPv6Address, m.IPv6Gateway = types.StringNull(), types.StringNull()
+	if !prev.IPv6.IsNull() { // managed: what the router has
+		v := w.WANIPv6
+		mode := v.Mode
+		if mode == "" || mode == unifi.IPv6Off {
+			mode = "off"
+		}
+		m.IPv6 = types.StringValue(mode)
+		if !prev.IPv6Delegation.IsNull() || (mode == unifi.IPv6DHCPv6 && v.Delegation != unifi.DelegationPD) {
+			m.IPv6Delegation = types.BoolValue(v.Delegation == unifi.DelegationPD)
+		}
+		if !v.PDSizeAuto && v.PDSize != 0 && v.Delegation == unifi.DelegationPD {
+			m.IPv6PDSize = types.Int64Value(int64(v.PDSize))
+		}
+		if dns := v.IPv6DNS(); len(dns) > 0 {
+			m.IPv6DNS = listOf(dns)
+		}
+		if mode == unifi.IPv6Static {
+			m.IPv6Address = types.StringValue(fmt.Sprintf("%s/%d", v.IPv6Address, v.IPv6PrefixLen))
+			m.IPv6Gateway = types.StringValue(v.IPv6Gateway)
+		}
 	}
 	if !prev.Port.IsNull() {
 		m.Port = prev.Port
@@ -332,6 +438,11 @@ func wanFields(from, to unifi.WAN) map[string]any {
 	}
 	if from.DNSPreference != to.DNSPreference || from.DNS1 != to.DNS1 || from.DNS2 != to.DNS2 {
 		f["wan_dns_preference"], f["wan_dns1"], f["wan_dns2"] = to.DNSPreference, to.DNS1, to.DNS2
+	}
+	if from.WANIPv6.String() != to.WANIPv6.String() || strings.Join(from.IPv6DNS(), ",") != strings.Join(to.IPv6DNS(), ",") {
+		for k, v := range to.WANIPv6.Fields() {
+			f[k] = v
+		}
 	}
 	return f
 }

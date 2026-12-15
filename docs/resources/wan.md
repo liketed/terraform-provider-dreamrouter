@@ -44,6 +44,12 @@ resource "dreamrouter_wan" "failover" {
 - `force_port` (Boolean) Move to port even if LAN devices are connected to it (they lose their connection).
 - `gateway` (String) Static gateway; required for static.
 - `ip` (String) Static address with prefix, e.g. "203.0.113.10/24"; required for static.
+- `ipv6` (String) How the connection gets IPv6: "dhcpv6" (the usual, also over PPPoE; the provider can then delegate a prefix for your networks), "slaac", "static" or "off". Left out: IPv6 is not managed. Changing it makes the connection reconnect.
+- `ipv6_address` (String) Static IPv6 address with prefix length, e.g. "2001:db8::2/64"; required for ipv6 = "static".
+- `ipv6_dns_servers` (List of String) IPv6 DNS servers the router itself uses, up to two. Left out: the provider's.
+- `ipv6_gateway` (String) Static IPv6 gateway; required for ipv6 = "static".
+- `ipv6_pd_size` (Number) With prefix delegation: the prefix size to ask for, 48 to 64 (e.g. 56). Left out: whatever the provider gives.
+- `ipv6_prefix_delegation` (Boolean) With dhcpv6: delegate the provider's prefix to your networks (dreamrouter_network_ipv6). Left out: true.
 - `password` (String, Sensitive) PPPoE password; required for pppoe. Changed in the web UI, it is set back.
 - `port` (String) The port the connection uses: its name ("Port 3", "SFP+ 1"), number ("3") or interface ("eth2"). The port it leaves becomes a LAN port. Left out: not managed.
 - `primary` (Boolean) true makes this the primary connection: new traffic goes out through it and the previous primary becomes its failover. The provider checks that traffic really moves and switches back if not. Set it on one connection only; false only checks (switch by setting true on the other connection). Left out: not managed.
