@@ -30,6 +30,8 @@ Terraform or OpenTofu:
   L2TP over IPsec (`dreamrouter_l2tp_server`, `dreamrouter_vpn_user`,
   `dreamrouter_radius_server`, data source `dreamrouter_vpn_profile`) for the built-in VPN
   clients of macOS, iOS and Windows.
+- **IPv6** (`ipv6` on `dreamrouter_wan`, `dreamrouter_network_ipv6`): from your provider,
+  with the delegated prefix shared out as a /64 per network.
 - **Internet connections** (`dreamrouter_wan`): PPPoE login, VLAN, DHCP or static, DNS, and the
   port each connection uses, with automatic rollback; data sources `dreamrouter_wans` and
   `dreamrouter_ports`.
@@ -931,6 +933,54 @@ answers on its LAN address (e.g. `ping 192.168.1.1`; it doesn't answer on 192.16
 - **Someone should lose access:** remove their user. If they knew the pre-shared key, change
   it too (e.g. `terraform apply -replace=random_password.vpn_key`) and give everyone the new
   one.
+
+## Resource: `dreamrouter_network_ipv6` (and IPv6 on `dreamrouter_wan`)
+
+IPv6 takes two steps: the internet connection gets IPv6 and a **delegated prefix** from
+the provider (often a /56: 256 /64 networks), then each network takes a /64 of it and
+advertises it to devices, which make their own addresses.
+
+The router doesn't report the delegated prefix, only the size it asks for
+(`ipv6_pd_size`), so neither Terraform nor `dreamrouter_status` can tell you the size the
+provider actually gave; the networks' `subnets` show where it starts.
+
+```hcl
+resource "dreamrouter_wan" "internet" {
+  name = "Internet 2"
+  type = "pppoe"
+  # ... username, password, vlan
+  ipv6 = "dhcpv6"         # the usual, also over PPPoE; prefix delegation is on by default
+  # ipv6_pd_size = 56     # ask for a size; left out, whatever the provider gives
+}
+
+resource "dreamrouter_network_ipv6" "default" {
+  network = "Default"
+  from    = dreamrouter_wan.internet.name
+  # prefix_id = "0"       # which /64, in hex; left out, the router picks
+}
+
+output "lan_ipv6" {
+  value = dreamrouter_network_ipv6.default.subnets # e.g. ["2001:db8:2200::1/64"]
+}
+```
+
+- `ipv6` on `dreamrouter_wan`: `"dhcpv6"`, `"slaac"`, `"static"` (with `ipv6_address` and
+  `ipv6_gateway`) or `"off"`. Left out, IPv6 isn't managed. Changing it makes the
+  connection reconnect, watched and rolled back like its other settings.
+  `ipv6_prefix_delegation = false` gives IPv6 to the router only; `ipv6_dns_servers` sets
+  the router's own IPv6 DNS servers.
+- `dreamrouter_network_ipv6`: `from` (`"wan"`, `"wan2"` or the connection's name),
+  `prefix_id` (hex: 0 to ff for a /56), `addresses` (`"slaac"`, the default, or
+  `"dhcpv6"`), `ra_priority`, or `static_subnet` for a fixed /64. `subnets` is the /64 the
+  network has now. Destroying it turns the network's IPv6 off. Import with
+  `terraform import dreamrouter_network_ipv6.default Default`.
+- The provider checks before sending: the connection must get IPv6 by DHCPv6 and delegate
+  its prefix, a prefix ID must fit a fixed prefix size, and two networks can't share one.
+  Reference the connection (`from = dreamrouter_wan.internet.name`) so it is set up first,
+  and on destroy turned off last.
+- New connections from the internet to your devices over IPv6 stay blocked by the router's
+  firewall. The prefix may change when the connection reconnects; `subnets` follows it.
+- `dreamrouter_status` lists each connection's IPv6 addresses in `wans[*].ipv6`.
 
 ## Resource: `dreamrouter_static_route`
 

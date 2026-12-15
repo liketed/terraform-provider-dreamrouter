@@ -85,5 +85,6 @@ Read-Only:
 
 - `interface` (String) The port's interface, e.g. "eth3".
 - `ip` (String) Its public address; empty if down.
+- `ipv6` (List of String) Its global IPv6 addresses, if it has IPv6 (the first address of the delegated prefix, with DHCPv6).
 - `network_group` (String) "WAN" (Internet 1) or "WAN2" (Internet 2).
 - `up` (Boolean) Whether it is up.
